@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Log in | karmalist</title>
+    <link rel="icon" type="image/png" href="https://i.postimg.cc/MvDQ3nSH/kamalslist-favicon.png">
+    <link rel="stylesheet" href="home.css">
+</head>
+<body>
+    <header>
+        <h1>Log in to karmalist</h1>
+        <nav><a href="home.html">Home</a></nav>
+    </header>
+    <main>
+        <section>
+            <form data-auth-action="/api/login">
+                <p>
+                    <label for="username">Username</label><br>
+                    <input id="username" name="username" type="text" autocomplete="username" minlength="3"
+                        maxlength="32" pattern="[A-Za-z0-9_]+" required>
+                </p>
+                <p>
+                    <label for="password">Password</label><br>
+                    <input id="password" name="password" type="password" autocomplete="current-password"
+                        minlength="8" maxlength="128" required>
+                </p>
+                <button type="submit">Log in</button>
+                <p data-auth-status role="status" aria-live="polite"></p>
+            </form>
+            <p><a href="signup.html">Need an account? Sign up</a></p>
+        </section>
+    </main>
+    <script src="auth.js" defer></script>
+</body>
+</html>
