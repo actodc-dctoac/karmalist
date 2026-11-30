@@ -8,9 +8,15 @@ const scrypt = promisify(crypto.scrypt);
 const publicDirectory = path.join(__dirname, 'public');
 const usersDirectory = path.join(__dirname, 'users');
 const usersFile = path.join(usersDirectory, 'users.json');
+const postsDirectory = path.join(__dirname, 'posts');
+const postsFile = path.join(postsDirectory, 'posts.json');
+const commentsDirectory = path.join(__dirname, 'comments');
+const commentsFile = path.join(commentsDirectory, 'comments.json');
+const defaultPostIds = ['s1', 's2'];
 const port = 3016;
 const keyLength = 64;
 const maxBodyLength = 4096;
+const maxPostBodyLength = 8 * 1024 * 1024;
 const sessionLifetimeSeconds = 7 * 24 * 60 * 60;
 const sessionCookieName = 'karmalist_session';
 const sessionCookieSecure = process.env.COOKIE_SECURE === 'true';
@@ -33,7 +39,7 @@ function sendJson(res, statusCode, data) {
   res.end(JSON.stringify(data));
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, limit = maxBodyLength) {
   const contentType = req.headers['content-type'] || '';
   if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
     req.resume();
@@ -47,7 +53,7 @@ function readJsonBody(req) {
 
     req.on('data', (chunk) => {
       bodyLength += chunk.length;
-      if (bodyLength > maxBodyLength) {
+      if (bodyLength > limit) {
         tooLarge = true;
       } else if (!tooLarge) {
         chunks.push(chunk);
@@ -111,6 +117,126 @@ async function saveUsers(users) {
     mode: 0o600
   });
   await fs.promises.rename(temporaryFile, usersFile);
+}
+
+async function loadPosts() {
+  const parsedPosts = JSON.parse(await fs.promises.readFile(postsFile, 'utf8'));
+  if (!Array.isArray(parsedPosts)) {
+    throw new Error('Post store must contain a JSON array');
+  }
+  return parsedPosts;
+}
+
+async function savePosts(posts) {
+  const temporaryFile = `${postsFile}.tmp`;
+  await fs.promises.writeFile(temporaryFile, `${JSON.stringify(posts)}\n`);
+  await fs.promises.rename(temporaryFile, postsFile);
+}
+
+function getPostData(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new RequestError(400, 'Request body must be a JSON object');
+  }
+
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const description = typeof body.description === 'string' ? body.description.trim() : '';
+  if (!title || title.length > 80) {
+    throw new RequestError(400, 'Title must be 1-80 characters');
+  }
+  if (!description || description.length > 5000) {
+    throw new RequestError(400, 'Description must be 1-5000 characters');
+  }
+  if (typeof body.price !== 'number' || !Number.isFinite(body.price) || body.price < 0) {
+    throw new RequestError(400, 'Price must be 0 or more');
+  }
+  if (typeof body.image !== 'string' || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(body.image)) {
+    throw new RequestError(400, 'Image must be a JPEG');
+  }
+
+  return { title, description, price: body.price, image: body.image };
+}
+
+let postQueue = Promise.resolve();
+
+function addPost(author, data) {
+  const operation = postQueue.then(async () => {
+    const posts = await loadPosts();
+    const post = {
+      id: `post-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      ...data,
+      author,
+      createdAt: Date.now()
+    };
+    posts.unshift(post);
+    await savePosts(posts);
+    return post;
+  });
+
+  postQueue = operation.then(() => undefined, () => undefined);
+  return operation;
+}
+
+async function loadComments() {
+  const parsedComments = JSON.parse(await fs.promises.readFile(commentsFile, 'utf8'));
+  if (!Array.isArray(parsedComments)) {
+    throw new Error('Comment store must contain a JSON array');
+  }
+  return parsedComments;
+}
+
+async function saveComments(comments) {
+  const temporaryFile = `${commentsFile}.tmp`;
+  await fs.promises.writeFile(temporaryFile, `${JSON.stringify(comments)}\n`);
+  await fs.promises.rename(temporaryFile, commentsFile);
+}
+
+function getPostId(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(value)) {
+    throw new RequestError(400, 'Post id is invalid');
+  }
+  return value;
+}
+
+function getCommentData(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new RequestError(400, 'Request body must be a JSON object');
+  }
+
+  const postId = getPostId(body.postId);
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!text || text.length > 1000) {
+    throw new RequestError(400, 'Comment must be 1-1000 characters');
+  }
+
+  return { postId, text };
+}
+
+let commentQueue = Promise.resolve();
+
+function addComment(author, data) {
+  const operation = commentQueue.then(async () => {
+    if (!defaultPostIds.includes(data.postId)) {
+      const posts = await loadPosts();
+      if (!posts.some((post) => post.id === data.postId)) {
+        throw new RequestError(404, 'Post not found');
+      }
+    }
+
+    const comments = await loadComments();
+    const comment = {
+      id: `comment-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      postId: data.postId,
+      author,
+      text: data.text,
+      createdAt: Date.now()
+    };
+    comments.push(comment);
+    await saveComments(comments);
+    return comment;
+  });
+
+  commentQueue = operation.then(() => undefined, () => undefined);
+  return operation;
 }
 
 async function hashPassword(password, salt) {
@@ -276,6 +402,52 @@ function handleSessionRequest(req, res, pathname) {
   sendJson(res, 200, { message: 'Logged out' });
 }
 
+async function handlePostsRequest(req, res) {
+  if (req.method === 'GET') {
+    sendJson(res, 200, await loadPosts());
+    return;
+  }
+
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'GET, POST');
+    sendJson(res, 405, { error: 'Method not allowed' });
+    return;
+  }
+
+  const session = getSession(req);
+  if (!session) {
+    req.resume();
+    throw new RequestError(401, 'Log in to create a post');
+  }
+
+  const data = getPostData(await readJsonBody(req, maxPostBodyLength));
+  sendJson(res, 201, await addPost(session.username, data));
+}
+
+async function handleCommentsRequest(req, res) {
+  if (req.method === 'GET') {
+    const postId = getPostId(new URL(req.url, 'http://localhost').searchParams.get('post'));
+    const comments = await loadComments();
+    sendJson(res, 200, comments.filter((comment) => comment.postId === postId));
+    return;
+  }
+
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'GET, POST');
+    sendJson(res, 405, { error: 'Method not allowed' });
+    return;
+  }
+
+  const session = getSession(req);
+  if (!session) {
+    req.resume();
+    throw new RequestError(401, 'Log in to comment');
+  }
+
+  const data = getCommentData(await readJsonBody(req, 8192));
+  sendJson(res, 201, await addComment(session.username, data));
+}
+
 function getRequestPath(req) {
   try {
     return decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
@@ -354,6 +526,30 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (requestPath === '/api/posts') {
+    handlePostsRequest(req, res).catch((error) => {
+      if (error instanceof RequestError) {
+        sendJson(res, error.statusCode, { error: error.message });
+        return;
+      }
+      console.error('Posts request failed:', error);
+      sendJson(res, 500, { error: 'Unable to process posts request' });
+    });
+    return;
+  }
+
+  if (requestPath === '/api/comments') {
+    handleCommentsRequest(req, res).catch((error) => {
+      if (error instanceof RequestError) {
+        sendJson(res, error.statusCode, { error: error.message });
+        return;
+      }
+      console.error('Comments request failed:', error);
+      sendJson(res, 500, { error: 'Unable to process comments request' });
+    });
+    return;
+  }
+
   if (requestPath.startsWith('/api/')) {
     sendJson(res, 404, { error: 'API route not found' });
     return;
@@ -369,6 +565,20 @@ const server = http.createServer((req, res) => {
 });
 
 async function startServer() {
+  await fs.promises.mkdir(postsDirectory, { recursive: true });
+  await fs.promises.writeFile(postsFile, '[]\n', { flag: 'wx' }).catch((writeError) => {
+    if (writeError.code !== 'EEXIST') {
+      throw writeError;
+    }
+  });
+
+  await fs.promises.mkdir(commentsDirectory, { recursive: true });
+  await fs.promises.writeFile(commentsFile, '[]\n', { flag: 'wx' }).catch((writeError) => {
+    if (writeError.code !== 'EEXIST') {
+      throw writeError;
+    }
+  });
+
   await fs.promises.mkdir(usersDirectory, { recursive: true });
 
   try {
@@ -393,3 +603,4 @@ startServer().catch((error) => {
   console.error('Unable to start server:', error);
   process.exitCode = 1;
 });
+ 
