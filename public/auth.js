@@ -25,6 +25,8 @@ document.querySelectorAll("[data-auth-action]").forEach((form) => {
                 : "Login successful.";
             if (form.dataset.authAction === "/api/signup") {
                 form.reset();
+            } else {
+                window.location.assign("home.html");
             }
         } catch (error) {
             status.textContent = error instanceof Error ? error.message : "Unable to submit the form.";

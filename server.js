@@ -11,8 +11,12 @@ const usersFile = path.join(usersDirectory, 'users.json');
 const port = 3016;
 const keyLength = 64;
 const maxBodyLength = 4096;
+const sessionLifetimeSeconds = 7 * 24 * 60 * 60;
+const sessionCookieName = 'karmalist_session';
+const sessionCookieSecure = process.env.COOKIE_SECURE === 'true';
 const dummySalt = 'karmalist-login-timing-salt';
 const invalidCredentialsMessage = 'Invalid username or password';
+const sessions = new Map();
 
 class RequestError extends Error {
   constructor(statusCode, message) {
@@ -158,6 +162,62 @@ async function verifyLogin(username, password) {
   return crypto.timingSafeEqual(expectedHash, actualHash);
 }
 
+function getSessionId(req) {
+  const cookies = (req.headers.cookie || '').split(';');
+  const sessionCookie = cookies
+    .map((cookie) => cookie.trim())
+    .find((cookie) => cookie.startsWith(`${sessionCookieName}=`));
+
+  if (!sessionCookie) {
+    return null;
+  }
+
+  const sessionId = sessionCookie.slice(sessionCookieName.length + 1);
+  return /^[a-f0-9]{64}$/.test(sessionId) ? sessionId : null;
+}
+
+function getSession(req) {
+  const sessionId = getSessionId(req);
+  if (!sessionId) {
+    return null;
+  }
+
+  const session = sessions.get(sessionId);
+  if (!session) {
+    return null;
+  }
+
+  if (session.expiresAt <= Date.now()) {
+    sessions.delete(sessionId);
+    return null;
+  }
+
+  return session;
+}
+
+function pruneExpiredSessions() {
+  const now = Date.now();
+  for (const [sessionId, session] of sessions) {
+    if (session.expiresAt <= now) {
+      sessions.delete(sessionId);
+    }
+  }
+}
+
+function setSessionCookie(res, sessionId, maxAge) {
+  const attributes = [
+    `${sessionCookieName}=${sessionId}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+    `Max-Age=${maxAge}`
+  ];
+  if (sessionCookieSecure) {
+    attributes.push('Secure');
+  }
+  res.setHeader('Set-Cookie', attributes.join('; '));
+}
+
 async function handleAuthRequest(req, res, pathname) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -176,7 +236,44 @@ async function handleAuthRequest(req, res, pathname) {
   if (!validLogin) {
     throw new RequestError(401, invalidCredentialsMessage);
   }
+
+  pruneExpiredSessions();
+  const sessionId = crypto.randomBytes(32).toString('hex');
+  sessions.set(sessionId, {
+    username: credentials.username,
+    expiresAt: Date.now() + sessionLifetimeSeconds * 1000
+  });
+  setSessionCookie(res, sessionId, sessionLifetimeSeconds);
   sendJson(res, 200, { message: 'Login successful' });
+}
+
+function handleSessionRequest(req, res, pathname) {
+  if (pathname === '/api/session') {
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET');
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+
+    const session = getSession(req);
+    sendJson(res, 200, session
+      ? { authenticated: true, username: session.username }
+      : { authenticated: false });
+    return;
+  }
+
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    sendJson(res, 405, { error: 'Method not allowed' });
+    return;
+  }
+
+  const sessionId = getSessionId(req);
+  if (sessionId) {
+    sessions.delete(sessionId);
+  }
+  setSessionCookie(res, '', 0);
+  sendJson(res, 200, { message: 'Logged out' });
 }
 
 function getRequestPath(req) {
@@ -249,6 +346,11 @@ const server = http.createServer((req, res) => {
       console.error('Authentication request failed:', error);
       sendJson(res, 500, { error: 'Unable to process authentication request' });
     });
+    return;
+  }
+
+  if (requestPath === '/api/session' || requestPath === '/api/logout') {
+    handleSessionRequest(req, res, requestPath);
     return;
   }
 
