@@ -4,7 +4,6 @@ document.querySelectorAll("[data-auth-page]").forEach((button) => {
     });
 });
 
-const STORAGE_KEY = "savedPosts";
 const MAX_IMAGE_SIZE = 1200;
 const LISTING_PREFIX = "#listing-";
 
@@ -33,32 +32,14 @@ const DEFAULT_POSTS = [
 
 
 
-function loadPosts() {
+async function loadPosts() {
   try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (!Array.isArray(stored)) return [];
-
-    let changed = false;
-    const posts = stored.map((post, i) => {
-      if (!post.id) {
-        post.id = `post-${post.createdAt || Date.now()}-${i}`;
-        changed = true;
-      }
-      return post;
-    });
-    if (changed) savePosts(posts);
-    return posts;
+    const response = await fetch("/api/posts", { credentials: "same-origin" });
+    if (!response.ok) return [];
+    const stored = await response.json();
+    return Array.isArray(stored) ? stored : [];
   } catch {
     return [];
-  }
-}
-
-function savePosts(posts) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(posts));
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -312,8 +293,75 @@ function renderListing(view, post) {
   const top = el("div", "listing-top");
   top.append(photoWrap, summary);
 
-  view.replaceChildren(backLink(), top, description);
+  view.replaceChildren(backLink(), top, description, buildComments(post.id));
   if (checkout) view.append(checkout);
+}
+
+function buildComments(postId) {
+  const card = el("div", "listing-card listing-comments");
+  const list = el("div", "comment-list");
+
+  const form = document.createElement("form");
+  form.className = "comment-form";
+  const input = document.createElement("textarea");
+  input.maxLength = 1000;
+  input.placeholder = "Write a comment...";
+  const error = el("p", "post-error");
+  const submit = el("button", "", "Comment");
+  submit.type = "submit";
+  form.append(input, error, submit);
+
+  card.append(el("h2", "", "Comments"), list, form);
+
+  function addComment(comment) {
+    const date = new Date(comment.createdAt).toLocaleDateString("en-US", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
+    const item = el("div", "comment");
+    item.append(
+      el("p", "comment-meta", `${comment.author} \u00b7 ${date}`),
+      el("p", "comment-text", comment.text)
+    );
+    list.append(item);
+  }
+
+  fetch(`/api/comments?post=${encodeURIComponent(postId)}`, { credentials: "same-origin" })
+    .then((response) => response.json())
+    .then((comments) => {
+      if (Array.isArray(comments)) comments.forEach(addComment);
+    })
+    .catch(() => {});
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text) {
+      error.textContent = "Write a comment first.";
+      return;
+    }
+
+    submit.disabled = true;
+    error.textContent = "";
+    try {
+      const response = await fetch("/api/comments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ postId, text }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Unable to post the comment.");
+      addComment(result);
+      input.value = "";
+    } catch (err) {
+      error.textContent = err.message;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+
+  return card;
 }
 
 function backLink() {
@@ -324,8 +372,8 @@ function backLink() {
 
 
 
-function buildApp() {
-  const posts = loadPosts();
+async function buildApp() {
+  const posts = await loadPosts();
 
   let currentUser = null;
   fetch("/api/session", { credentials: "same-origin" })
@@ -473,23 +521,15 @@ function buildApp() {
 
     try {
       const image = await fileToDataUrl(file);
-      const data = {
-        id: `post-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        title: postTitle,
-        price,
-        description,
-        image,
-        author: currentUser,
-        createdAt: Date.now(),
-      };
+      const response = await fetch("/api/posts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: postTitle, price, description, image }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to create the post.");
 
       posts.unshift(data);
-      if (!savePosts(posts)) {
-        posts.shift();
-        error.textContent = "Storage is full. Delete some saved posts and try again.";
-        return;
-      }
-
       feed.prepend(createPost(data));
       dialog.close();
     } catch (err) {
@@ -501,3 +541,4 @@ function buildApp() {
 }
 
 document.addEventListener("DOMContentLoaded", buildApp);
+ 
