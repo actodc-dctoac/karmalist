@@ -108,7 +108,7 @@ function buildApp() {
   const previewBox = document.createElement("div");
  
   const descInput = document.createElement("textarea");
-  descInput.placeholder = "Write a description...";
+  descInput.placeholder = "Write a description... (Include your contact info!)";
  
   const error = document.createElement("p");
  
