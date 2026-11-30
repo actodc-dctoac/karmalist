@@ -129,6 +129,7 @@ function createPost(data) {
   img.alt = heading;
 
   listing.append(title, price, img);
+  if (data.author) listing.append(el("p", "listing-author", `Posted by ${data.author}`));
   link.appendChild(listing);
   return link;
 }
@@ -306,6 +307,7 @@ function renderListing(view, post) {
     el("h2", "", "Item description"),
     el("p", "description-text", post.description || "No description provided.")
   );
+  if (post.author) description.append(el("p", "description-author", `Posted by ${post.author}`));
 
   const top = el("div", "listing-top");
   top.append(photoWrap, summary);
@@ -324,6 +326,14 @@ function backLink() {
 
 function buildApp() {
   const posts = loadPosts();
+
+  let currentUser = null;
+  fetch("/api/session", { credentials: "same-origin" })
+    .then((response) => response.json())
+    .then((result) => {
+      if (result.authenticated && typeof result.username === "string") currentUser = result.username;
+    })
+    .catch(() => {});
 
   const feed = document.getElementById("Home");
   const listingView = document.getElementById("listing-view");
@@ -444,6 +454,11 @@ function buildApp() {
     const priceText = priceInput.value.trim();
     const price = Number(priceText);
 
+    if (!currentUser) {
+      error.textContent = "Log in to create a post.";
+      return;
+    }
+
     if (!file || !postTitle || !description || priceText === "") {
       error.textContent = "Please add a photo, title, price, and description.";
       return;
@@ -464,6 +479,7 @@ function buildApp() {
         price,
         description,
         image,
+        author: currentUser,
         createdAt: Date.now(),
       };
 
