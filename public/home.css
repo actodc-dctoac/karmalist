@@ -323,3 +323,69 @@ img[name='karmalist-logo'] {
         grid-template-columns: 1fr;
     }
 }
+
+.listing-author,
+.description-author {
+    margin: 0;
+    font-family: 'Verdana', sans-serif;
+    font-size: 15px;
+    color: hsl(226, 57%, 83%);
+}
+.listing-author {
+    padding-top: 10px;
+    text-align: center;
+}
+.description-author {
+    margin-top: 14px;
+    padding-top: 10px;
+    border-top: 2px dotted #233557;
+}
+
+.listing-comments h2 {
+    margin: 0 0 14px;
+    padding-bottom: 10px;
+    border-bottom: 2px dotted #233557;
+    font-size: 22px;
+}
+.comment {
+    margin-bottom: 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px dotted #233557;
+}
+.comment-meta {
+    margin: 0 0 4px;
+    font-size: 13px;
+    font-weight: bold;
+}
+.comment-text {
+    margin: 0;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.comment-form {
+    display: grid;
+    gap: 10px;
+}
+.comment-form textarea {
+    font: inherit;
+    min-height: 80px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 2px solid #233557;
+    background: #fff;
+    color: #222;
+    resize: vertical;
+}
+.comment-form button {
+    justify-self: end;
+    padding: 8px 18px;
+    font: inherit;
+    font-weight: bold;
+    color: #1c2a3f;
+    background: hsl(108, 87%, 56%);
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+}
+ 
